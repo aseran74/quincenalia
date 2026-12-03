@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, ChevronDown, Pause, Play } from 'lucide-react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { fadeUp, stagger } from '@/components/landing/motion';
 
 const ASSET_BASE =
   '/fotos-efecto/Fotos-casa/Designing_house_with_cliff_jacuzzi_c2ebf776_1080p';
-const VIDEO_SRC = `${ASSET_BASE}.mp4`;
 const TOTAL_FRAMES = 79;
 const FRAME_SEQUENCE = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
   const n = String(i).padStart(3, '0');
@@ -16,18 +15,6 @@ const FRAME_SEQUENCE = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
 
 /** Más alto = fotogramas más lentos al hacer scroll */
 const SCROLL_HEIGHT_VH = 520;
-
-/**
- * Paradas del vídeo: `at` en segundos, `hold` el tramo lento.
- * La velocidad baja y sube con rampa, sin corte seco.
- */
-const VIDEO_STOPS: { at: number; hold: number }[] = [
-  { at: 3.5, hold: 0.8 },
-  { at: 12.1, hold: 0.8 },
-  { at: 16.8, hold: 0.8 },
-];
-const STOP_MIN_RATE = 0.18;
-const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
 /** Fotogramas donde descansa el recorrido; cada gesto desliza hasta el siguiente. */
 const SCROLL_STOPS = [22, 42, 58];
@@ -38,15 +25,9 @@ const easeInOutCubic = (t: number) =>
 const AppleScrollHero = () => {
   const sectionRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const imagesRef = useRef<(HTMLImageElement | undefined)[]>([]);
   const frameRef = useRef(0);
-  const userPausedRef = useRef(false);
-  const holdingRef = useRef(false);
-  const nextStopRef = useRef(0);
   const [ready, setReady] = useState(false);
-  const [videoEnded, setVideoEnded] = useState(false);
-  const [videoPaused, setVideoPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const reduceMotion = useReducedMotion();
 
@@ -110,11 +91,6 @@ const AppleScrollHero = () => {
     frameRef.current = frame;
   }, [nearestLoaded]);
 
-  const finishVideo = useCallback(() => {
-    holdingRef.current = false;
-    setVideoEnded(true);
-  }, []);
-
   useEffect(() => {
     let cancelled = false;
 
@@ -138,136 +114,7 @@ const AppleScrollHero = () => {
   }, [paint]);
 
   useEffect(() => {
-    if (videoEnded && ready) {
-      paint(0);
-    }
-  }, [videoEnded, ready, paint]);
-
-  useEffect(() => {
-    if (reduceMotion || videoEnded) return;
-    videoRef.current?.play().catch(finishVideo);
-  }, [reduceMotion, videoEnded, finishVideo]);
-
-  const toggleVideoPlayback = useCallback(() => {
-    const video = videoRef.current;
-    if (!video || videoEnded) return;
-    if (video.paused) {
-      userPausedRef.current = false;
-      video.play().catch(finishVideo);
-      setVideoPaused(false);
-    } else {
-      userPausedRef.current = true;
-      video.pause();
-      setVideoPaused(true);
-    }
-  }, [videoEnded, finishVideo]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || reduceMotion || videoEnded) return;
-
-    type Phase = 'play' | 'slow' | 'hold' | 'recover';
-    let phase: Phase = 'play';
-    let holdUntil = 0;
-    let recoverStart = 0;
-    let raf = 0;
-
-    const windowsFor = (index: number) => {
-      const stop = VIDEO_STOPS[index];
-      const prev = index === 0 ? 0 : VIDEO_STOPS[index - 1].at;
-      const next = VIDEO_STOPS[index + 1]?.at ?? (video.duration || stop.at + 4);
-      const gapBefore = Math.max(0.35, stop.at - prev);
-      const gapAfter = Math.max(0.35, next - stop.at);
-      return {
-        slowIn: Math.min(0.7, gapBefore * 0.42),
-        rampOut: Math.min(0.85, gapAfter * 0.4),
-      };
-    };
-
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
-      if (userPausedRef.current || video.paused) return;
-
-      const index = nextStopRef.current;
-      const stop = VIDEO_STOPS[index];
-      if (!stop) {
-        video.playbackRate = 1;
-        holdingRef.current = false;
-        return;
-      }
-      if (video.duration && stop.at >= video.duration - 0.3) {
-        nextStopRef.current += 1;
-        phase = 'play';
-        return;
-      }
-
-      const { slowIn, rampOut } = windowsFor(index);
-      const t = video.currentTime;
-      const slowStart = stop.at - slowIn;
-
-      if (phase === 'play' && t >= slowStart) {
-        phase = 'slow';
-        holdingRef.current = true;
-      }
-
-      if (phase === 'slow') {
-        const p = Math.min(1, Math.max(0, (t - slowStart) / slowIn));
-        video.playbackRate = 1 - easeInOut(p) * (1 - STOP_MIN_RATE);
-        if (t >= stop.at || p >= 1) {
-          phase = 'hold';
-          holdUntil = performance.now() + stop.hold * 1000;
-          video.playbackRate = STOP_MIN_RATE;
-        }
-      } else if (phase === 'hold') {
-        video.playbackRate = STOP_MIN_RATE;
-        if (performance.now() >= holdUntil) {
-          phase = 'recover';
-          recoverStart = performance.now();
-        }
-      } else if (phase === 'recover') {
-        const p = Math.min(1, (performance.now() - recoverStart) / (rampOut * 1000));
-        video.playbackRate = STOP_MIN_RATE + easeInOut(p) * (1 - STOP_MIN_RATE);
-        if (p >= 1) {
-          video.playbackRate = 1;
-          holdingRef.current = false;
-          nextStopRef.current += 1;
-          phase = 'play';
-        }
-      }
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      video.playbackRate = 1;
-      holdingRef.current = false;
-    };
-  }, [reduceMotion, videoEnded]);
-
-  useEffect(() => {
-    const section = sectionRef.current;
-    const video = videoRef.current;
-    if (!section || !video || reduceMotion || videoEnded) return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) {
-          video.pause();
-          return;
-        }
-        if (!userPausedRef.current && !holdingRef.current) {
-          video.play().catch(finishVideo);
-        }
-      },
-      { threshold: 0.35 }
-    );
-
-    observer.observe(section);
-    return () => observer.disconnect();
-  }, [reduceMotion, videoEnded, finishVideo]);
-
-  useEffect(() => {
-    if (!ready || !videoEnded) return;
+    if (!ready) return;
 
     if (reduceMotion) {
       paint(0);
@@ -424,7 +271,7 @@ const AppleScrollHero = () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
     };
-  }, [ready, videoEnded, reduceMotion, paint]);
+  }, [ready, reduceMotion, paint]);
 
   const activeStop = SCROLL_STOPS.reduce(
     (best, stop, index) =>
@@ -435,11 +282,9 @@ const AppleScrollHero = () => {
     0
   );
 
-  const introVisible = !videoEnded || reduceMotion || progress < 0.08;
-  const introOpacity =
-    !videoEnded || reduceMotion ? 1 : Math.max(0, 1 - progress / 0.08);
-  const sectionHeight =
-    reduceMotion || !videoEnded ? '100svh' : `${SCROLL_HEIGHT_VH}vh`;
+  const introVisible = reduceMotion || progress < 0.08;
+  const introOpacity = reduceMotion ? 1 : Math.max(0, 1 - progress / 0.08);
+  const sectionHeight = reduceMotion ? '100svh' : `${SCROLL_HEIGHT_VH}vh`;
 
   return (
     <section
@@ -449,7 +294,7 @@ const AppleScrollHero = () => {
       aria-label="Recorrido visual de la casa"
     >
       <div className="sticky top-0 h-[100svh] w-full overflow-hidden bg-[#1a1612]">
-        {!ready && videoEnded && (
+        {!ready && (
           <img
             src={FRAME_SEQUENCE[0]}
             alt=""
@@ -459,43 +304,8 @@ const AppleScrollHero = () => {
         <canvas
           ref={canvasRef}
           className="absolute inset-0 z-[1] block h-full w-full"
-          style={{
-            opacity: videoEnded && ready ? 1 : 0,
-            transition: 'opacity 0.5s ease-out',
-          }}
+          style={{ opacity: ready ? 1 : 0 }}
         />
-
-        {!reduceMotion && (
-          <video
-            ref={videoRef}
-            className="absolute inset-0 z-[2] h-full w-full object-cover"
-            style={{
-              opacity: videoEnded ? 0 : 1,
-              transition: 'opacity 0.5s ease-out',
-              pointerEvents: videoEnded ? 'none' : 'auto',
-            }}
-            muted
-            playsInline
-            preload="auto"
-            poster={FRAME_SEQUENCE[0]}
-            onLoadedData={() => {
-              videoRef.current?.play().catch(finishVideo);
-            }}
-            onEnded={finishVideo}
-            onError={finishVideo}
-          >
-            <source src={VIDEO_SRC} type="video/mp4" />
-          </video>
-        )}
-
-        {reduceMotion && (
-          <img
-            src={FRAME_SEQUENCE[0]}
-            alt=""
-            className="absolute inset-0 z-[2] h-full w-full object-cover"
-            onLoad={() => setVideoEnded(true)}
-          />
-        )}
 
         <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/50 via-transparent to-black/20 pointer-events-none" />
 
@@ -542,7 +352,7 @@ const AppleScrollHero = () => {
           )}
         </motion.div>
 
-        {videoEnded && !reduceMotion && (
+        {!reduceMotion && (
           <div
             className="absolute right-5 sm:right-8 top-1/2 z-20 -translate-y-1/2 flex flex-col items-center gap-2.5"
             aria-hidden="true"
@@ -556,17 +366,6 @@ const AppleScrollHero = () => {
               />
             ))}
           </div>
-        )}
-
-        {!reduceMotion && !videoEnded && (
-          <button
-            type="button"
-            onClick={toggleVideoPlayback}
-            aria-label={videoPaused ? 'Reproducir vídeo' : 'Pausar vídeo'}
-            className="absolute bottom-6 right-5 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md cursor-pointer transition-colors duration-200 hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          >
-            {videoPaused ? <Play className="h-5 w-5" aria-hidden="true" /> : <Pause className="h-5 w-5" aria-hidden="true" />}
-          </button>
         )}
 
         <a
