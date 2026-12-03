@@ -8,7 +8,7 @@ import { fadeUp, stagger } from '@/components/landing/motion';
 const ASSET_BASE =
   '/fotos-efecto/Fotos-casa/Designing_house_with_cliff_jacuzzi_c2ebf776_1080p';
 const VIDEO_SRC = `${ASSET_BASE}.mp4`;
-const TOTAL_FRAMES = 70;
+const TOTAL_FRAMES = 79;
 const FRAME_SEQUENCE = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
   const n = String(i).padStart(3, '0');
   return `${ASSET_BASE}_${n}.jpg`;
@@ -31,7 +31,7 @@ const STOP_MIN_RATE = 0.18;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
 /** Fotogramas donde descansa el recorrido; cada gesto desliza hasta el siguiente. */
-const SCROLL_STOPS = [0, 12, 22, 42, 58, 69];
+const SCROLL_STOPS = [12, 22, 42, 58, 69];
 const GLIDE_MS = 1400;
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
