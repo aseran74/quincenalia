@@ -30,24 +30,11 @@ const VIDEO_STOPS: { at: number; hold: number }[] = [
 const STOP_MIN_RATE = 0.18;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
-/** Fotograma donde se queda cada estancia al hacer scroll. */
-const FRAME_STOPS = [8, 24, 42, 64];
-const HOLD_IN_SEGMENT = 0.78;
-
-const frameFromProgress = (p: number) => {
-  const count = FRAME_STOPS.length;
-  const x = Math.min(count - 0.0001, Math.max(0, p) * count);
-  const index = Math.floor(x);
-  const local = x - index;
-  const from = index === 0 ? 0 : FRAME_STOPS[index - 1];
-  const to = FRAME_STOPS[index];
-  const travel = 1 - HOLD_IN_SEGMENT;
-  if (local < travel) {
-    const t = travel <= 0 ? 1 : local / travel;
-    return Math.round(from + (to - from) * t);
-  }
-  return to;
-};
+/** Fotogramas donde descansa el recorrido; cada gesto desliza hasta el siguiente. */
+const SCROLL_STOPS = [0, 12, 22, 42, 58, 69];
+const GLIDE_MS = 1400;
+const easeInOutCubic = (t: number) =>
+  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
 const AppleScrollHero = () => {
   const sectionRef = useRef<HTMLElement>(null);
@@ -55,7 +42,6 @@ const AppleScrollHero = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const imagesRef = useRef<(HTMLImageElement | undefined)[]>([]);
   const frameRef = useRef(0);
-  const drawRafRef = useRef(0);
   const userPausedRef = useRef(false);
   const holdingRef = useRef(false);
   const nextStopRef = useRef(0);
@@ -76,51 +62,54 @@ const AppleScrollHero = () => {
     return 0;
   }, []);
 
-  const drawFrame = useCallback((index: number) => {
+  /** Pinta un fotograma fraccionario: fundido entre el actual y el siguiente. */
+  const paint = useCallback((frame: number) => {
     const canvas = canvasRef.current;
-    const img = imagesRef.current[nearestLoaded(index)];
-    if (!canvas || !img?.complete || !img.naturalWidth) return;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const parent = canvas.parentElement;
-    const w = parent?.clientWidth || window.innerWidth;
-    const h = parent?.clientHeight || window.innerHeight;
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = canvas.clientHeight || window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
+    const pixelW = Math.floor(w * dpr);
+    const pixelH = Math.floor(h * dpr);
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    const base = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.floor(frame)));
+    const frac = frame - base;
+    const first = imagesRef.current[nearestLoaded(base)];
+    if (!first?.complete || !first.naturalWidth) return;
+
     const scaleBoost = w < 768 ? 1.08 : 1.02;
-    const canvasAspect = w / h;
-    const imgAspect = img.naturalWidth / img.naturalHeight;
+    const cover = (img: HTMLImageElement, alpha: number) => {
+      const imgAspect = img.naturalWidth / img.naturalHeight;
+      let drawWidth: number;
+      let drawHeight: number;
+      if (imgAspect > w / h) {
+        drawHeight = h * scaleBoost;
+        drawWidth = drawHeight * imgAspect;
+      } else {
+        drawWidth = w * scaleBoost;
+        drawHeight = drawWidth / imgAspect;
+      }
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(img, (w - drawWidth) / 2, (h - drawHeight) / 2, drawWidth, drawHeight);
+    };
 
-    let drawWidth: number;
-    let drawHeight: number;
-    if (imgAspect > canvasAspect) {
-      drawHeight = h * scaleBoost;
-      drawWidth = drawHeight * imgAspect;
-    } else {
-      drawWidth = w * scaleBoost;
-      drawHeight = drawWidth / imgAspect;
-    }
-
-    const offsetX = (w - drawWidth) / 2;
-    const offsetY = (h - drawHeight) / 2;
-
+    ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, offsetX, offsetY, drawWidth, drawHeight);
-    frameRef.current = index;
+    cover(first, 1);
+    const second = imagesRef.current[base + 1];
+    if (frac > 0.01 && second?.complete && second.naturalWidth) {
+      cover(second, frac);
+    }
+    ctx.globalAlpha = 1;
+    frameRef.current = frame;
   }, [nearestLoaded]);
-
-  const scheduleDraw = useCallback((index: number) => {
-    cancelAnimationFrame(drawRafRef.current);
-    drawRafRef.current = requestAnimationFrame(() => drawFrame(index));
-  }, [drawFrame]);
 
   const finishVideo = useCallback(() => {
     holdingRef.current = false;
@@ -139,24 +128,21 @@ const AppleScrollHero = () => {
         imagesRef.current[index] = img;
         if (index === 0) {
           setReady(true);
-          drawFrame(0);
-        } else if (index === frameRef.current) {
-          drawFrame(index);
+          paint(0);
         }
       };
     });
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(drawRafRef.current);
     };
-  }, [drawFrame]);
+  }, [paint]);
 
   useEffect(() => {
     if (videoEnded && ready) {
-      drawFrame(0);
+      paint(0);
     }
-  }, [videoEnded, ready, drawFrame]);
+  }, [videoEnded, ready, paint]);
 
   useEffect(() => {
     if (reduceMotion || videoEnded) return;
@@ -285,72 +271,170 @@ const AppleScrollHero = () => {
     if (!ready || !videoEnded) return;
 
     if (reduceMotion) {
-      drawFrame(0);
+      paint(0);
       setProgress(0);
       return;
     }
 
-    const onScroll = () => {
-      const section = sectionRef.current;
-      if (!section) return;
+    const section = sectionRef.current;
+    if (!section) return;
 
+    let loopRaf = 0;
+    let glideRaf = 0;
+    let gliding = false;
+    let cooldownUntil = 0;
+    let wheelAccum = 0;
+    let touchY: number | null = null;
+    let target = 0;
+    let shown = frameRef.current;
+    let lastProgress = -1;
+
+    const runway = () => section.offsetHeight - window.innerHeight;
+    const topForFrame = (frame: number) =>
+      section.offsetTop + (frame / (TOTAL_FRAMES - 1)) * runway();
+
+    const isPinned = () => {
       const rect = section.getBoundingClientRect();
-      const total = section.offsetHeight - window.innerHeight;
+      return rect.top <= 1 && rect.bottom >= window.innerHeight - 1;
+    };
+
+    const readScroll = () => {
+      const rect = section.getBoundingClientRect();
+      const total = runway();
       const scrolled = Math.min(Math.max(-rect.top, 0), total);
       const p = total > 0 ? scrolled / total : 0;
-      const frameIndex = Math.min(
-        TOTAL_FRAMES - 1,
-        Math.max(0, frameFromProgress(p))
-      );
-
-      setProgress(p);
-      if (frameIndex !== frameRef.current) {
-        scheduleDraw(frameIndex);
+      target = p * (TOTAL_FRAMES - 1);
+      if (Math.abs(p - lastProgress) > 0.002) {
+        lastProgress = p;
+        setProgress(p);
       }
     };
 
-    const onResize = () => scheduleDraw(frameRef.current);
+    const loop = () => {
+      loopRaf = requestAnimationFrame(loop);
+      readScroll();
+      const diff = target - shown;
+      if (Math.abs(diff) < 0.002) {
+        if (shown !== target) {
+          shown = target;
+          paint(shown);
+        }
+        return;
+      }
+      shown += diff * 0.16;
+      paint(shown);
+    };
+
+    const nextStop = (dir: number) => {
+      if (dir > 0) return SCROLL_STOPS.find((stop) => stop > target + 0.5);
+      for (let i = SCROLL_STOPS.length - 1; i >= 0; i -= 1) {
+        if (SCROLL_STOPS[i] < target - 0.5) return SCROLL_STOPS[i];
+      }
+      return undefined;
+    };
+
+    const glideTo = (frame: number) => {
+      const from = window.scrollY;
+      const to = topForFrame(frame);
+      if (Math.abs(to - from) < 2) return;
+      gliding = true;
+      const start = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - start) / GLIDE_MS);
+        window.scrollTo(0, from + (to - from) * easeInOutCubic(t));
+        if (t < 1) {
+          glideRaf = requestAnimationFrame(step);
+        } else {
+          gliding = false;
+          wheelAccum = 0;
+          cooldownUntil = performance.now() + 380;
+        }
+      };
+      glideRaf = requestAnimationFrame(step);
+    };
+
+    const tryStep = (dir: number, event: Event) => {
+      if (!isPinned()) return;
+      const stop = nextStop(dir);
+      if (stop === undefined) return;
+      event.preventDefault();
+      if (gliding || performance.now() < cooldownUntil) return;
+      glideTo(stop);
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      const dir = Math.sign(event.deltaY);
+      if (!dir || !isPinned() || nextStop(dir) === undefined) return;
+      event.preventDefault();
+      if (gliding || performance.now() < cooldownUntil) return;
+      wheelAccum += event.deltaY;
+      if (Math.abs(wheelAccum) < 12) return;
+      wheelAccum = 0;
+      tryStep(dir, event);
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? null;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (touchY === null) return;
+      const dy = touchY - (event.touches[0]?.clientY ?? touchY);
+      const dir = Math.sign(dy);
+      if (!dir || !isPinned() || nextStop(dir) === undefined) return;
+      event.preventDefault();
+      if (Math.abs(dy) > 36) {
+        tryStep(dir, event);
+        touchY = null;
+      }
+    };
+
+    const onTouchEnd = () => {
+      touchY = null;
+    };
 
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const section = sectionRef.current;
-      if (!section) return;
-
-      const rect = section.getBoundingClientRect();
-      const inView = rect.top <= 80 && rect.bottom >= window.innerHeight * 0.4;
-      if (!inView) return;
-
       const dir =
-        event.key === 'ArrowDown' || event.key === 'ArrowRight' || event.key === ' '
+        event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === ' '
           ? 1
-          : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+          : event.key === 'ArrowUp' || event.key === 'PageUp'
             ? -1
             : 0;
-      if (!dir) return;
-
-      event.preventDefault();
-      const current = FRAME_STOPS.findIndex((stop) => frameRef.current <= stop);
-      const index = current < 0 ? FRAME_STOPS.length - 1 : current;
-      const next = Math.min(FRAME_STOPS.length - 1, Math.max(0, index + dir));
-      const total = section.offsetHeight - window.innerHeight;
-      const targetP = (next + 0.55) / FRAME_STOPS.length;
-      window.scrollTo({
-        top: section.offsetTop + targetP * total,
-        behavior: 'smooth',
-      });
+      if (dir) tryStep(dir, event);
     };
 
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onResize, { passive: true });
+    const onResize = () => paint(shown);
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('keydown', onKey);
-    onScroll();
+    window.addEventListener('resize', onResize, { passive: true });
+    loopRaf = requestAnimationFrame(loop);
 
     return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onResize);
+      cancelAnimationFrame(loopRaf);
+      cancelAnimationFrame(glideRaf);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
     };
-  }, [ready, videoEnded, reduceMotion, drawFrame, scheduleDraw]);
+  }, [ready, videoEnded, reduceMotion, paint]);
+
+  const activeStop = SCROLL_STOPS.reduce(
+    (best, stop, index) =>
+      Math.abs(stop - progress * (TOTAL_FRAMES - 1)) <
+      Math.abs(SCROLL_STOPS[best] - progress * (TOTAL_FRAMES - 1))
+        ? index
+        : best,
+    0
+  );
 
   const introVisible = !videoEnded || reduceMotion || progress < 0.08;
   const introOpacity =
@@ -458,6 +542,22 @@ const AppleScrollHero = () => {
             </div>
           )}
         </motion.div>
+
+        {videoEnded && !reduceMotion && (
+          <div
+            className="absolute right-5 sm:right-8 top-1/2 z-20 -translate-y-1/2 flex flex-col items-center gap-2.5"
+            aria-hidden="true"
+          >
+            {SCROLL_STOPS.map((stop, index) => (
+              <span
+                key={stop}
+                className={`w-1.5 rounded-full transition-[height,background-color] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                  index === activeStop ? 'h-7 bg-white' : 'h-1.5 bg-white/45'
+                }`}
+              />
+            ))}
+          </div>
+        )}
 
         {!reduceMotion && !videoEnded && (
           <button
