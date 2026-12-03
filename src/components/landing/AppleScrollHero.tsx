@@ -18,8 +18,8 @@ const FRAME_SEQUENCE = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
 const SCROLL_HEIGHT_VH = 520;
 
 /**
- * Paradas del vídeo: `at` en segundos, `hold` cuánto se queda parado.
- * Cuando me pases los tiempos exactos, los cambiamos aquí.
+ * Paradas del vídeo: `at` en segundos, `hold` el tramo lento.
+ * La velocidad baja y sube con rampa, sin corte seco.
  */
 const VIDEO_STOPS: { at: number; hold: number }[] = [
   { at: 2, hold: 0.8 },
@@ -27,6 +27,8 @@ const VIDEO_STOPS: { at: number; hold: number }[] = [
   { at: 12.1, hold: 0.8 },
   { at: 16.8, hold: 0.8 },
 ];
+const STOP_MIN_RATE = 0.18;
+const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
 /** Fotograma donde se queda cada estancia al hacer scroll. */
 const FRAME_STOPS = [8, 24, 42, 64];
@@ -166,7 +168,6 @@ const AppleScrollHero = () => {
     if (!video || videoEnded) return;
     if (video.paused) {
       userPausedRef.current = false;
-      holdingRef.current = false;
       video.play().catch(finishVideo);
       setVideoPaused(false);
     } else {
@@ -180,34 +181,83 @@ const AppleScrollHero = () => {
     const video = videoRef.current;
     if (!video || reduceMotion || videoEnded) return;
 
-    let holdTimer = 0;
-    const onTimeUpdate = () => {
-      if (holdingRef.current || userPausedRef.current) return;
-      const stop = VIDEO_STOPS[nextStopRef.current];
-      if (!stop) return;
-      if (video.duration && stop.at >= video.duration - 0.35) {
-        nextStopRef.current += 1;
+    type Phase = 'play' | 'slow' | 'hold' | 'recover';
+    let phase: Phase = 'play';
+    let holdUntil = 0;
+    let recoverStart = 0;
+    let raf = 0;
+
+    const windowsFor = (index: number) => {
+      const stop = VIDEO_STOPS[index];
+      const prev = index === 0 ? 0 : VIDEO_STOPS[index - 1].at;
+      const next = VIDEO_STOPS[index + 1]?.at ?? (video.duration || stop.at + 4);
+      const gapBefore = Math.max(0.35, stop.at - prev);
+      const gapAfter = Math.max(0.35, next - stop.at);
+      return {
+        slowIn: Math.min(0.7, gapBefore * 0.42),
+        rampOut: Math.min(0.85, gapAfter * 0.4),
+      };
+    };
+
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (userPausedRef.current || video.paused) return;
+
+      const index = nextStopRef.current;
+      const stop = VIDEO_STOPS[index];
+      if (!stop) {
+        video.playbackRate = 1;
+        holdingRef.current = false;
         return;
       }
-      if (video.currentTime >= stop.at) {
+      if (video.duration && stop.at >= video.duration - 0.3) {
+        nextStopRef.current += 1;
+        phase = 'play';
+        return;
+      }
+
+      const { slowIn, rampOut } = windowsFor(index);
+      const t = video.currentTime;
+      const slowStart = stop.at - slowIn;
+
+      if (phase === 'play' && t >= slowStart) {
+        phase = 'slow';
         holdingRef.current = true;
-        video.pause();
-        holdTimer = window.setTimeout(() => {
+      }
+
+      if (phase === 'slow') {
+        const p = Math.min(1, Math.max(0, (t - slowStart) / slowIn));
+        video.playbackRate = 1 - easeInOut(p) * (1 - STOP_MIN_RATE);
+        if (t >= stop.at || p >= 1) {
+          phase = 'hold';
+          holdUntil = performance.now() + stop.hold * 1000;
+          video.playbackRate = STOP_MIN_RATE;
+        }
+      } else if (phase === 'hold') {
+        video.playbackRate = STOP_MIN_RATE;
+        if (performance.now() >= holdUntil) {
+          phase = 'recover';
+          recoverStart = performance.now();
+        }
+      } else if (phase === 'recover') {
+        const p = Math.min(1, (performance.now() - recoverStart) / (rampOut * 1000));
+        video.playbackRate = STOP_MIN_RATE + easeInOut(p) * (1 - STOP_MIN_RATE);
+        if (p >= 1) {
+          video.playbackRate = 1;
           holdingRef.current = false;
           nextStopRef.current += 1;
-          if (!userPausedRef.current) {
-            video.play().catch(finishVideo);
-          }
-        }, stop.hold * 1000);
+          phase = 'play';
+        }
       }
     };
 
-    video.addEventListener('timeupdate', onTimeUpdate);
+    raf = requestAnimationFrame(tick);
     return () => {
-      video.removeEventListener('timeupdate', onTimeUpdate);
-      window.clearTimeout(holdTimer);
+      cancelAnimationFrame(raf);
+      video.playbackRate = 1;
+      holdingRef.current = false;
     };
-  }, [reduceMotion, videoEnded, finishVideo]);
+  }, [reduceMotion, videoEnded]);
 
   useEffect(() => {
     const section = sectionRef.current;
