@@ -285,7 +285,6 @@ const AppleScrollHero = () => {
   const introVisible = reduceMotion || progress < 0.08;
   const introOpacity = reduceMotion ? 1 : Math.max(0, 1 - progress / 0.08);
   const sectionHeight = reduceMotion ? '100svh' : `${SCROLL_HEIGHT_VH}vh`;
-
   return (
     <section
       ref={sectionRef}
@@ -330,8 +329,7 @@ const AppleScrollHero = () => {
                 </motion.h1>
                 <motion.p
                   variants={fadeUp}
-                  className="text-[0.95rem] sm:text-xl md:text-2xl mb-6 sm:mb-10 font-light max-w-2xl mx-auto leading-relaxed"
-                  style={{ textShadow: '0 1px 5px rgba(0,0,0,0.4)' }}
+                  className="text-[0.95rem] sm:text-xl md:text-2xl mb-6 sm:mb-10 font-light max-w-2xl mx-auto leading-relaxed rounded-[2rem] sm:rounded-[2.5rem] border border-white/20 bg-white/15 px-6 py-4 sm:px-8 sm:py-5 backdrop-blur-md"
                 >
                   Accede a propiedades exclusivas por una fracción del coste. Disfruta, rentabiliza e intercambia.
                 </motion.p>
