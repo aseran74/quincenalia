@@ -22,7 +22,6 @@ const SCROLL_HEIGHT_VH = 520;
  * La velocidad baja y sube con rampa, sin corte seco.
  */
 const VIDEO_STOPS: { at: number; hold: number }[] = [
-  { at: 2, hold: 0.8 },
   { at: 3.5, hold: 0.8 },
   { at: 12.1, hold: 0.8 },
   { at: 16.8, hold: 0.8 },
@@ -31,7 +30,7 @@ const STOP_MIN_RATE = 0.18;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
 /** Fotogramas donde descansa el recorrido; cada gesto desliza hasta el siguiente. */
-const SCROLL_STOPS = [12, 22, 42, 58, 69];
+const SCROLL_STOPS = [22, 42, 58];
 const GLIDE_MS = 1400;
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
