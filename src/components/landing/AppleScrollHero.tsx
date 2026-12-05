@@ -5,22 +5,19 @@ import { ArrowRight, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { fadeUp, stagger } from '@/components/landing/motion';
 
-const ASSET_BASE = '/fotos-efecto/villanoche2';
-/** Fotogramas pares: bastante densos para seguir la cámara, sin fundir fotos distintas. */
-const SOURCE_FRAMES = 480;
-const FRAME_STEP = 2;
-const FRAME_INDICES: number[] = [];
-for (let s = 1; s <= SOURCE_FRAMES; s += FRAME_STEP) FRAME_INDICES.push(s);
-const FRAME_SEQUENCE = FRAME_INDICES.map(
-  (n) => `${ASSET_BASE}/${String(n).padStart(4, '0')}.jpg`
-);
-const TOTAL_FRAMES = FRAME_SEQUENCE.length;
+const ASSET_BASE =
+  '/fotos-efecto/Fotos-casa/Designing_house_with_cliff_jacuzzi_c2ebf776_1080p';
+const TOTAL_FRAMES = 79;
+const FRAME_SEQUENCE = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
+  const n = String(i).padStart(3, '0');
+  return `${ASSET_BASE}_${n}.jpg`;
+});
 
 /** Más alto = fotogramas más lentos al hacer scroll */
 const SCROLL_HEIGHT_VH = 520;
 
 /** Fotogramas donde descansa el recorrido; cada gesto desliza hasta el siguiente. */
-const SCROLL_STOPS = [60, 120, 180];
+const SCROLL_STOPS = [22, 42, 58];
 const GLIDE_MS = 1400;
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -31,11 +28,21 @@ const AppleScrollHero = () => {
   const imagesRef = useRef<(HTMLImageElement | undefined)[]>([]);
   const frameRef = useRef(0);
   const [ready, setReady] = useState(false);
-  const [loadPct, setLoadPct] = useState(0);
   const [progress, setProgress] = useState(0);
   const reduceMotion = useReducedMotion();
 
-  /** Un solo fotograma nítido. Sin fundido: el seguimiento lo hace el cambio de foto. */
+  const nearestLoaded = useCallback((index: number) => {
+    if (imagesRef.current[index]?.complete) return index;
+    for (let distance = 1; distance < TOTAL_FRAMES; distance += 1) {
+      const before = index - distance;
+      const after = index + distance;
+      if (before >= 0 && imagesRef.current[before]?.complete) return before;
+      if (after < TOTAL_FRAMES && imagesRef.current[after]?.complete) return after;
+    }
+    return 0;
+  }, []);
+
+  /** Pinta un fotograma fraccionario: fundido entre el actual y el siguiente. */
   const paint = useCallback((frame: number) => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
@@ -52,8 +59,9 @@ const AppleScrollHero = () => {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const index = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.round(frame)));
-    const first = imagesRef.current[index];
+    const base = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.floor(frame)));
+    const frac = frame - base;
+    const first = imagesRef.current[nearestLoaded(base)];
     if (!first?.complete || !first.naturalWidth) return;
 
     const scaleBoost = w < 768 ? 1.08 : 1.02;
@@ -72,44 +80,33 @@ const AppleScrollHero = () => {
       ctx.drawImage(img, (w - drawWidth) / 2, (h - drawHeight) / 2, drawWidth, drawHeight);
     };
 
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, w, h);
     cover(first, 1);
-    frameRef.current = index;
-  }, []);
+    const second = imagesRef.current[base + 1];
+    if (frac > 0.01 && second?.complete && second.naturalWidth) {
+      cover(second, frac);
+    }
+    ctx.globalAlpha = 1;
+    frameRef.current = frame;
+  }, [nearestLoaded]);
 
   useEffect(() => {
     let cancelled = false;
-    let loaded = 0;
-    let cursor = 0;
-    const CONCURRENCY = 16;
 
-    const loadNext = () => {
-      if (cancelled || cursor >= TOTAL_FRAMES) return;
-      const index = cursor;
-      cursor += 1;
+    FRAME_SEQUENCE.forEach((src, index) => {
       const img = new Image();
+      img.src = src;
       img.decoding = 'async';
-      const done = () => {
+      img.onload = () => {
         if (cancelled) return;
         imagesRef.current[index] = img;
-        loaded += 1;
-        setLoadPct(Math.round((loaded / TOTAL_FRAMES) * 100));
-        if (loaded === 1) paint(0);
-        if (loaded >= TOTAL_FRAMES) {
+        if (index === 0) {
           setReady(true);
           paint(0);
         }
-        loadNext();
       };
-      img.onload = done;
-      img.onerror = done;
-      img.src = FRAME_SEQUENCE[index];
-    };
-
-    for (let i = 0; i < CONCURRENCY; i += 1) loadNext();
+    });
 
     return () => {
       cancelled = true;
@@ -295,22 +292,19 @@ const AppleScrollHero = () => {
       style={{ height: sectionHeight }}
       aria-label="Recorrido visual de la casa"
     >
-        <div className="sticky top-0 h-[100svh] w-full overflow-hidden bg-[#0c0907]">
+      <div className="sticky top-0 h-[100svh] w-full overflow-hidden bg-[#1a1612]">
+        {!ready && (
+          <img
+            src={FRAME_SEQUENCE[0]}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
         <canvas
           ref={canvasRef}
           className="absolute inset-0 z-[1] block h-full w-full"
-          style={{ opacity: loadPct > 0 ? 1 : 0 }}
+          style={{ opacity: ready ? 1 : 0 }}
         />
-        {!ready && (
-          <div className="absolute inset-0 z-[2] flex items-end justify-center pb-10 pointer-events-none">
-            <div className="w-40 h-0.5 overflow-hidden rounded-full bg-white/20">
-              <div
-                className="h-full bg-white/80 transition-[width] duration-300 ease-out"
-                style={{ width: `${loadPct}%` }}
-              />
-            </div>
-          </div>
-        )}
 
         <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/50 via-transparent to-black/20 pointer-events-none" />
 
