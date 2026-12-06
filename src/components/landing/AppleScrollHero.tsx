@@ -15,8 +15,8 @@ const MOBILE_BASE = '/fotos-efecto/Foto-noche/movil';
 /** Hasta 1023px usamos la secuencia vertical (móvil + tablet). */
 const MOBILE_MQ = '(max-width: 1023px)';
 const DESKTOP_FRAMES = 100;
-/** Secuencia móvil comprimida: frame_000 … frame_076 */
-const MOBILE_FRAMES = 77;
+/** Secuencia móvil: frame_000 … frame_099 */
+const MOBILE_FRAMES = 100;
 
 type Room = { frame: number; title?: string; text?: string };
 
@@ -32,13 +32,13 @@ const ROOMS_DESKTOP: Room[] = [
   { frame: 96, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
 ];
 
-/** En móvil: cocina 039, dormitorio 064, jacuzzi al final (076). */
+/** En móvil: cocina 039, dormitorio 064, jacuzzi 090. */
 const ROOMS_MOBILE: Room[] = [
   { frame: 0 },
   { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
   { frame: 39, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
   { frame: 64, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
-  { frame: 76, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+  { frame: 90, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
 ];
 
 const GLIDE_MIN_MS = 700;
