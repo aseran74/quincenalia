@@ -1,52 +1,70 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { fadeUp, stagger } from '@/components/landing/motion';
 
-const ASSET_BASE =
-  '/fotos-efecto/Fotos-casa/Designing_house_with_cliff_jacuzzi_c2ebf776_1080p';
-const TOTAL_FRAMES = 79;
-const FRAME_SEQUENCE = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
+/* ------------------------------------------------------------------ */
+/*  Configuración                                                      */
+/* ------------------------------------------------------------------ */
+
+const ASSET_BASE = '/fotos-efecto/Foto-noche';
+/** Fotogramas en disco: frame_000.jpg … frame_099.jpg */
+const TOTAL_FRAMES = 100;
+
+type Room = { frame: number; title?: string; text?: string };
+
+/**
+ * Una entrada por parada. `frame` es un índice de la secuencia (0 … TOTAL_FRAMES - 1).
+ * La primera es la intro (sin caption). Ajusta frames y textos a tu recorrido real.
+ */
+const ROOMS: Room[] = [
+  { frame: 0 },
+  { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
+  { frame: 50, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
+  { frame: 75, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
+  { frame: 99, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+];
+const LAST = ROOMS.length - 1;
+
+const GLIDE_MIN_MS = 700;
+const GLIDE_MAX_MS = 1500;
+
+const FRAME_URLS = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
   const n = String(i).padStart(3, '0');
-  return `${ASSET_BASE}_${n}.jpg`;
+  return `${ASSET_BASE}/frame_${n}.jpg`;
 });
 
-/** Más alto = fotogramas más lentos al hacer scroll */
-const SCROLL_HEIGHT_VH = 520;
-
-/** Fotogramas donde descansa el recorrido; cada gesto desliza hasta el siguiente. */
-const SCROLL_STOPS = [22, 42, 58];
-const GLIDE_MS = 1400;
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+/* ------------------------------------------------------------------ */
+/*  Componente                                                         */
+/* ------------------------------------------------------------------ */
 
 const AppleScrollHero = () => {
   const sectionRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imagesRef = useRef<(HTMLImageElement | undefined)[]>([]);
-  const frameRef = useRef(0);
+  /** true cuando el fotograma terminó de cargar (bien o con error). */
+  const settledRef = useRef<boolean[]>([]);
+  const shownRef = useRef(0);
+  const goToRef = useRef<(index: number) => void>(() => {});
+
   const [ready, setReady] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [loadPct, setLoadPct] = useState(0);
+  const [current, setCurrent] = useState(0);
+  const [moving, setMoving] = useState(false);
   const reduceMotion = useReducedMotion();
 
-  const nearestLoaded = useCallback((index: number) => {
-    if (imagesRef.current[index]?.complete) return index;
-    for (let distance = 1; distance < TOTAL_FRAMES; distance += 1) {
-      const before = index - distance;
-      const after = index + distance;
-      if (before >= 0 && imagesRef.current[before]?.complete) return before;
-      if (after < TOTAL_FRAMES && imagesRef.current[after]?.complete) return after;
-    }
-    return 0;
-  }, []);
-
-  /** Pinta un fotograma fraccionario: fundido entre el actual y el siguiente. */
+  /* ---------- Pintado: un fotograma entero, sin crossfade ---------- */
   const paint = useCallback((frame: number) => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
+
+    shownRef.current = frame;
 
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;
@@ -59,199 +77,223 @@ const AppleScrollHero = () => {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const base = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.floor(frame)));
-    const frac = frame - base;
-    const first = imagesRef.current[nearestLoaded(base)];
-    if (!first?.complete || !first.naturalWidth) return;
+    const target = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.round(frame)));
+    let img = imagesRef.current[target];
+    if (!img) {
+      for (let d = 1; d < TOTAL_FRAMES && !img; d += 1) {
+        img = imagesRef.current[target - d] ?? imagesRef.current[target + d];
+      }
+    }
+    if (!img || !img.naturalWidth) return;
 
     const scaleBoost = w < 768 ? 1.08 : 1.02;
-    const cover = (img: HTMLImageElement, alpha: number) => {
-      const imgAspect = img.naturalWidth / img.naturalHeight;
-      let drawWidth: number;
-      let drawHeight: number;
-      if (imgAspect > w / h) {
-        drawHeight = h * scaleBoost;
-        drawWidth = drawHeight * imgAspect;
-      } else {
-        drawWidth = w * scaleBoost;
-        drawHeight = drawWidth / imgAspect;
-      }
-      ctx.globalAlpha = alpha;
-      ctx.drawImage(img, (w - drawWidth) / 2, (h - drawHeight) / 2, drawWidth, drawHeight);
-    };
-
-    ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, w, h);
-    cover(first, 1);
-    const second = imagesRef.current[base + 1];
-    if (frac > 0.01 && second?.complete && second.naturalWidth) {
-      cover(second, frac);
+    const imgAspect = img.naturalWidth / img.naturalHeight;
+    let drawWidth: number;
+    let drawHeight: number;
+    if (imgAspect > w / h) {
+      drawHeight = h * scaleBoost;
+      drawWidth = drawHeight * imgAspect;
+    } else {
+      drawWidth = w * scaleBoost;
+      drawHeight = drawWidth / imgAspect;
     }
-    ctx.globalAlpha = 1;
-    frameRef.current = frame;
-  }, [nearestLoaded]);
+    ctx.drawImage(img, (w - drawWidth) / 2, (h - drawHeight) / 2, drawWidth, drawHeight);
+  }, []);
 
+  /* ---------- Carga ordenada, con concurrencia limitada ---------- */
   useEffect(() => {
     let cancelled = false;
+    let next = 0;
+    let done = 0;
+    const CONCURRENCY = 6;
 
-    FRAME_SEQUENCE.forEach((src, index) => {
+    const loadNext = () => {
+      if (cancelled || next >= TOTAL_FRAMES) return;
+      const index = next++;
       const img = new Image();
-      img.src = src;
       img.decoding = 'async';
-      img.onload = () => {
+
+      const finish = (ok: boolean) => {
         if (cancelled) return;
-        imagesRef.current[index] = img;
-        if (index === 0) {
+        if (ok) imagesRef.current[index] = img;
+        settledRef.current[index] = true;
+        if (ok && index === 0) {
           setReady(true);
           paint(0);
         }
+        done += 1;
+        if (done % 8 === 0 || done === TOTAL_FRAMES) setLoadPct(done / TOTAL_FRAMES);
+        loadNext();
       };
-    });
 
+      img.onload = () => {
+        // decode() evita el tirón la primera vez que se dibuja el fotograma
+        (img.decode ? img.decode() : Promise.resolve()).catch(() => {}).then(() => finish(true));
+      };
+      img.onerror = () => finish(false);
+      img.src = FRAME_URLS[index];
+    };
+
+    for (let i = 0; i < CONCURRENCY; i += 1) loadNext();
     return () => {
       cancelled = true;
     };
   }, [paint]);
 
+  /* ---------- Máquina de estados: un gesto = una parada ---------- */
   useEffect(() => {
     if (!ready) return;
-
     if (reduceMotion) {
       paint(0);
-      setProgress(0);
       return;
     }
-
     const section = sectionRef.current;
     if (!section) return;
 
-    let loopRaf = 0;
-    let glideRaf = 0;
-    let gliding = false;
-    let cooldownUntil = 0;
-    let wheelAccum = 0;
+    let alive = true;
+    let raf = 0;
+    let index = 0;
+    let animating = false;
+    let lastWheel = 0;
+    let accum = 0;
+    let consumed = false;
     let touchY: number | null = null;
-    let target = 0;
-    let shown = frameRef.current;
-    let lastProgress = -1;
 
-    const runway = () => section.offsetHeight - window.innerHeight;
-    const topForFrame = (frame: number) =>
-      section.offsetTop + (frame / (TOTAL_FRAMES - 1)) * runway();
+    /** Un único tween a la vez. */
+    const run = (duration: number, update: (eased: number) => void) =>
+      new Promise<void>((resolve) => {
+        const start = performance.now();
+        const tick = (now: number) => {
+          if (!alive) return resolve();
+          const t = Math.min(1, (now - start) / duration);
+          update(easeInOutCubic(t));
+          if (t < 1) raf = requestAnimationFrame(tick);
+          else resolve();
+        };
+        raf = requestAnimationFrame(tick);
+      });
 
-    const isPinned = () => {
-      const rect = section.getBoundingClientRect();
-      return rect.top <= 1 && rect.bottom >= window.innerHeight - 1;
+    const rangeReady = (a: number, b: number) => {
+      const from = Math.max(0, Math.floor(Math.min(a, b)));
+      const to = Math.min(TOTAL_FRAMES - 1, Math.ceil(Math.max(a, b)));
+      for (let i = from; i <= to; i += 1) if (!settledRef.current[i]) return false;
+      return true;
     };
 
-    const readScroll = () => {
+    /** `snap` = además llevamos el scroll de la página hasta alinear la sección. */
+    const goTo = async (i: number, snap = false) => {
+      if (animating || i < 0 || i > LAST) return;
+      const fromFrame = shownRef.current;
+      const toFrame = ROOMS[i].frame;
+      if (!rangeReady(fromFrame, toFrame)) return; // aún cargando ese tramo
+
+      animating = true;
+      index = i;
+      setCurrent(i);
+      setMoving(true);
+
+      const y0 = window.scrollY;
+      const y1 = snap ? section.getBoundingClientRect().top + y0 : y0;
+      const frames = Math.abs(toFrame - fromFrame);
+      const duration = Math.min(GLIDE_MAX_MS, Math.max(snap ? GLIDE_MIN_MS : 0, 700 + frames * 8));
+
+      await run(duration, (e) => {
+        paint(fromFrame + (toFrame - fromFrame) * e);
+        // 'instant' evita pelearse con `scroll-behavior: smooth` del CSS global
+        if (snap) window.scrollTo({ top: y0 + (y1 - y0) * e, behavior: 'instant' as ScrollBehavior });
+      });
+      if (!alive) return;
+      animating = false;
+      setMoving(false);
+    };
+    goToRef.current = (i) => {
+      void goTo(i);
+    };
+
+    /** ¿Debemos bloquear el scroll nativo para este gesto? */
+    const claims = (dir: number) => {
+      if (animating) return true;
       const rect = section.getBoundingClientRect();
-      const total = runway();
-      const scrolled = Math.min(Math.max(-rect.top, 0), total);
-      const p = total > 0 ? scrolled / total : 0;
-      target = p * (TOTAL_FRAMES - 1);
-      if (Math.abs(p - lastProgress) > 0.002) {
-        lastProgress = p;
-        setProgress(p);
+      if (Math.abs(rect.top) <= 2) {
+        const next = index + dir;
+        return next >= 0 && next <= LAST; // en los extremos dejamos salir con scroll nativo
       }
+      if (dir < 0 && rect.top < 0 && rect.bottom > 0) return true; // reentrando desde abajo
+      if (dir > 0 && rect.top > 2 && rect.top < window.innerHeight) return true; // entrando desde arriba
+      return false;
     };
 
-    const loop = () => {
-      loopRaf = requestAnimationFrame(loop);
-      readScroll();
-      const diff = target - shown;
-      if (Math.abs(diff) < 0.002) {
-        if (shown !== target) {
-          shown = target;
-          paint(shown);
-        }
+    const handle = (dir: number) => {
+      const rect = section.getBoundingClientRect();
+      if (Math.abs(rect.top) <= 2) void goTo(index + dir);
+      else if (dir < 0 && rect.top < 0 && rect.bottom > 0) void goTo(LAST, true);
+      else if (dir > 0 && rect.top > 2 && rect.top < window.innerHeight) void goTo(0, true);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      const dir = Math.sign(e.deltaY);
+      if (!dir || !claims(dir)) return;
+      e.preventDefault();
+
+      // Un gesto nuevo empieza tras ≥140 ms de silencio. La inercia del trackpad
+      // mantiene vivo el gesto anterior y no puede disparar otra parada.
+      const now = performance.now();
+      if (now - lastWheel > 140) {
+        accum = 0;
+        consumed = false;
+      }
+      lastWheel = now;
+
+      if (animating) {
+        consumed = true;
         return;
       }
-      shown += diff * 0.16;
-      paint(shown);
+      if (consumed) return;
+      accum += e.deltaY;
+      if (Math.abs(accum) < 24) return;
+      consumed = true;
+      handle(Math.sign(accum));
     };
 
-    const nextStop = (dir: number) => {
-      if (dir > 0) return SCROLL_STOPS.find((stop) => stop > target + 0.5);
-      for (let i = SCROLL_STOPS.length - 1; i >= 0; i -= 1) {
-        if (SCROLL_STOPS[i] < target - 0.5) return SCROLL_STOPS[i];
-      }
-      return undefined;
+    const onTouchStart = (e: TouchEvent) => {
+      touchY = e.touches[0]?.clientY ?? null;
+      consumed = false;
     };
 
-    const glideTo = (frame: number) => {
-      const from = window.scrollY;
-      const to = topForFrame(frame);
-      if (Math.abs(to - from) < 2) return;
-      gliding = true;
-      const start = performance.now();
-      const step = (now: number) => {
-        const t = Math.min(1, (now - start) / GLIDE_MS);
-        window.scrollTo(0, from + (to - from) * easeInOutCubic(t));
-        if (t < 1) {
-          glideRaf = requestAnimationFrame(step);
-        } else {
-          gliding = false;
-          wheelAccum = 0;
-          cooldownUntil = performance.now() + 380;
-        }
-      };
-      glideRaf = requestAnimationFrame(step);
-    };
-
-    const tryStep = (dir: number, event: Event) => {
-      if (!isPinned()) return;
-      const stop = nextStop(dir);
-      if (stop === undefined) return;
-      event.preventDefault();
-      if (gliding || performance.now() < cooldownUntil) return;
-      glideTo(stop);
-    };
-
-    const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey) return;
-      const dir = Math.sign(event.deltaY);
-      if (!dir || !isPinned() || nextStop(dir) === undefined) return;
-      event.preventDefault();
-      if (gliding || performance.now() < cooldownUntil) return;
-      wheelAccum += event.deltaY;
-      if (Math.abs(wheelAccum) < 12) return;
-      wheelAccum = 0;
-      tryStep(dir, event);
-    };
-
-    const onTouchStart = (event: TouchEvent) => {
-      touchY = event.touches[0]?.clientY ?? null;
-    };
-
-    const onTouchMove = (event: TouchEvent) => {
+    const onTouchMove = (e: TouchEvent) => {
       if (touchY === null) return;
-      const dy = touchY - (event.touches[0]?.clientY ?? touchY);
+      const dy = touchY - (e.touches[0]?.clientY ?? touchY);
       const dir = Math.sign(dy);
-      if (!dir || !isPinned() || nextStop(dir) === undefined) return;
-      event.preventDefault();
-      if (Math.abs(dy) > 36) {
-        tryStep(dir, event);
-        touchY = null;
-      }
+      if (!dir || !claims(dir)) return;
+      e.preventDefault();
+      if (consumed || animating || Math.abs(dy) < 36) return;
+      consumed = true;
+      handle(dir);
     };
 
     const onTouchEnd = () => {
       touchY = null;
     };
 
-    const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input,textarea,select,[contenteditable="true"]')) return;
+      if (e.key === ' ' && el?.closest('button,a')) return;
       const dir =
-        event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === ' '
+        e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' '
           ? 1
-          : event.key === 'ArrowUp' || event.key === 'PageUp'
+          : e.key === 'ArrowUp' || e.key === 'PageUp'
             ? -1
             : 0;
-      if (dir) tryStep(dir, event);
+      if (!dir || !claims(dir)) return;
+      e.preventDefault();
+      if (animating || e.repeat) return;
+      handle(dir);
     };
 
-    const onResize = () => paint(shown);
+    const onResize = () => paint(shownRef.current);
 
     window.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -259,11 +301,10 @@ const AppleScrollHero = () => {
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize, { passive: true });
-    loopRaf = requestAnimationFrame(loop);
 
     return () => {
-      cancelAnimationFrame(loopRaf);
-      cancelAnimationFrame(glideRaf);
+      alive = false;
+      cancelAnimationFrame(raf);
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
@@ -273,107 +314,136 @@ const AppleScrollHero = () => {
     };
   }, [ready, reduceMotion, paint]);
 
-  const activeStop = SCROLL_STOPS.reduce(
-    (best, stop, index) =>
-      Math.abs(stop - progress * (TOTAL_FRAMES - 1)) <
-      Math.abs(SCROLL_STOPS[best] - progress * (TOTAL_FRAMES - 1))
-        ? index
-        : best,
-    0
-  );
+  const introOn = reduceMotion || (current === 0 && !moving);
+  const caption = ROOMS[current];
+  const captionOn = !reduceMotion && current > 0 && !moving;
 
-  const introVisible = reduceMotion || progress < 0.08;
-  const introOpacity = reduceMotion ? 1 : Math.max(0, 1 - progress / 0.08);
-  const sectionHeight = reduceMotion ? '100svh' : `${SCROLL_HEIGHT_VH}vh`;
   return (
     <section
       ref={sectionRef}
-      className="relative z-30"
-      style={{ height: sectionHeight }}
+      className="relative z-30 h-[100svh] w-full overflow-hidden bg-[#1a1612]"
       aria-label="Recorrido visual de la casa"
     >
-      <div className="sticky top-0 h-[100svh] w-full overflow-hidden bg-[#1a1612]">
-        {!ready && (
-          <img
-            src={FRAME_SEQUENCE[0]}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        )}
-        <canvas
-          ref={canvasRef}
-          className="absolute inset-0 z-[1] block h-full w-full"
-          style={{ opacity: ready ? 1 : 0 }}
+      {!ready && (
+        <img
+          src={FRAME_URLS[0]}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
         />
+      )}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 z-[1] block h-full w-full"
+        style={{ opacity: ready ? 1 : 0 }}
+      />
 
-        <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/50 via-transparent to-black/20 pointer-events-none" />
+      <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-black/50 via-transparent to-black/20" />
 
-        <motion.div
-          className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none"
-          style={{ opacity: introOpacity }}
-        >
-          {introVisible && (
-            <div className="pointer-events-auto text-center text-white max-w-4xl mx-auto px-5 pt-16 sm:pt-8 w-full">
-              <motion.div
-                initial={reduceMotion ? false : 'hidden'}
-                animate={reduceMotion ? undefined : 'show'}
-                variants={stagger}
+      {/* Intro */}
+      <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+        <AnimatePresence>
+          {introOn && (
+            <motion.div
+              key="intro"
+              className="pointer-events-auto mx-auto w-full max-w-4xl px-5 pt-16 text-center text-white sm:pt-8"
+              initial={reduceMotion ? false : 'hidden'}
+              animate={reduceMotion ? undefined : 'show'}
+              exit={{ opacity: 0, transition: { duration: 0.25 } }}
+              variants={stagger}
+            >
+              <motion.h1
+                variants={fadeUp}
+                className="landing-display xs:text-4xl mb-3 text-[1.85rem] font-semibold leading-tight sm:mb-6 sm:text-5xl md:text-6xl lg:text-7xl"
+                style={{ textShadow: '0 2px 16px rgba(0,0,0,0.55)' }}
               >
-                <motion.h1
-                  variants={fadeUp}
-                  className="landing-display text-[1.85rem] leading-tight xs:text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-semibold mb-3 sm:mb-6"
-                  style={{ textShadow: '0 2px 16px rgba(0,0,0,0.55)' }}
+                Ha llegado otra manera de veranear
+                <span className="text-primary">.</span>
+              </motion.h1>
+              <motion.p
+                variants={fadeUp}
+                className="mx-auto mb-6 max-w-2xl rounded-[2rem] border border-white/20 bg-white/15 px-6 py-4 text-[0.95rem] font-light leading-relaxed backdrop-blur-md sm:mb-10 sm:rounded-[2.5rem] sm:px-8 sm:py-5 sm:text-xl md:text-2xl"
+              >
+                Accede a propiedades exclusivas por una fracción del coste. Disfruta, rentabiliza e intercambia.
+              </motion.p>
+              <motion.div variants={fadeUp} className="flex justify-center">
+                <Button
+                  size="lg"
+                  className="min-h-11 rounded-full bg-primary px-7 py-3 text-sm font-semibold text-primary-foreground shadow-lg hover:bg-primary/90 sm:text-base"
+                  asChild
                 >
-                  Ha llegado otra manera de veranear
-                  <span className="text-primary">.</span>
-                </motion.h1>
-                <motion.p
-                  variants={fadeUp}
-                  className="text-[0.95rem] sm:text-xl md:text-2xl mb-6 sm:mb-10 font-light max-w-2xl mx-auto leading-relaxed rounded-[2rem] sm:rounded-[2.5rem] border border-white/20 bg-white/15 px-6 py-4 sm:px-8 sm:py-5 backdrop-blur-md"
-                >
-                  Accede a propiedades exclusivas por una fracción del coste. Disfruta, rentabiliza e intercambia.
-                </motion.p>
-                <motion.div variants={fadeUp} className="flex justify-center">
-                  <Button
-                    size="lg"
-                    className="min-h-11 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full px-7 py-3 text-sm sm:text-base font-semibold shadow-lg"
-                    asChild
-                  >
-                    <Link to="/properties">
-                      Explorar propiedades
-                      <ArrowRight className="ml-2 h-5 w-5" />
-                    </Link>
-                  </Button>
-                </motion.div>
+                  <Link to="/properties">
+                    Explorar propiedades
+                    <ArrowRight className="ml-2 h-5 w-5" />
+                  </Link>
+                </Button>
               </motion.div>
-            </div>
+            </motion.div>
           )}
-        </motion.div>
+        </AnimatePresence>
+      </div>
 
-        {!reduceMotion && (
-          <div
-            className="absolute right-5 sm:right-8 top-1/2 z-20 -translate-y-1/2 flex flex-col items-center gap-2.5"
-            aria-hidden="true"
-          >
-            {SCROLL_STOPS.map((stop, index) => (
+      {/* Caption de cada habitación */}
+      {!reduceMotion && (
+        <div
+          className="pointer-events-none absolute bottom-8 left-5 right-16 z-20 sm:bottom-24 sm:left-10 sm:right-auto sm:max-w-xs"
+          aria-live="polite"
+        >
+          <AnimatePresence mode="wait">
+            {captionOn && (
+              <motion.div
+                key={current}
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, transition: { duration: 0.2 } }}
+                transition={{ duration: 0.5, ease: [0.23, 1, 0.32, 1] }}
+                className="rounded-[1.5rem] border border-white/20 bg-white/15 px-5 py-4 text-white backdrop-blur-md"
+              >
+                <h2 className="landing-display text-xl font-semibold sm:text-2xl">{caption.title}</h2>
+                <p className="mt-1 text-sm font-light leading-relaxed sm:text-base">{caption.text}</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+
+      {/* Indicador de paradas (también navegable) */}
+      {!reduceMotion && (
+        <div className="absolute right-1 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center sm:right-5">
+          {ROOMS.map((room, i) => (
+            <button
+              key={room.frame}
+              type="button"
+              onClick={() => goToRef.current(i)}
+              aria-label={i === 0 ? 'Inicio del recorrido' : `Ir a ${room.title}`}
+              aria-current={i === current}
+              className="flex h-8 w-8 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
               <span
-                key={stop}
                 className={`w-1.5 rounded-full transition-[height,background-color] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                  index === activeStop ? 'h-7 bg-white' : 'h-1.5 bg-white/45'
+                  i === current ? 'h-7 bg-white' : 'h-1.5 bg-white/45'
                 }`}
               />
-            ))}
-          </div>
-        )}
+            </button>
+          ))}
+        </div>
+      )}
 
-        <a
-          href="#zonas-destacadas"
-          className="absolute bottom-6 left-1/2 z-30 hidden -translate-x-1/2 sm:flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-white/10 text-white backdrop-blur-md cursor-pointer transition-colors duration-200 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-        >
-          <ChevronDown className="h-5 w-5" aria-hidden="true" />
-          <span className="sr-only">Ir a las zonas</span>
-        </a>
-      </div>
+      {loadPct < 1 && (
+        <div className="absolute inset-x-0 bottom-0 z-30 h-0.5 bg-white/15" aria-hidden="true">
+          <div
+            className="h-full bg-white/70 transition-[width] duration-300"
+            style={{ width: `${loadPct * 100}%` }}
+          />
+        </div>
+      )}
+
+      <a
+        href="#zonas-destacadas"
+        className="absolute bottom-6 left-1/2 z-30 hidden h-11 w-11 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 text-white backdrop-blur-md transition-colors duration-200 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:flex"
+      >
+        <ChevronDown className="h-5 w-5" aria-hidden="true" />
+        <span className="sr-only">Ir a las zonas</span>
+      </a>
     </section>
   );
 };
