@@ -14,12 +14,14 @@ const DESKTOP_BASE = '/fotos-efecto/Foto-noche/escritorio';
 const MOBILE_BASE = '/fotos-efecto/Foto-noche/movil';
 /** Hasta 1023px usamos la secuencia vertical (móvil + tablet). */
 const MOBILE_MQ = '(max-width: 1023px)';
-const TOTAL_FRAMES = 100;
+const DESKTOP_FRAMES = 100;
+/** Secuencia móvil comprimida: frame_000 … frame_076 */
+const MOBILE_FRAMES = 77;
 
 type Room = { frame: number; title?: string; text?: string };
 
 /**
- * Una entrada por parada. `frame` es un índice de la secuencia (0 … TOTAL_FRAMES - 1).
+ * Una entrada por parada. `frame` es un índice de la secuencia.
  * La primera es la intro (sin caption). Ajusta frames y textos a tu recorrido real.
  */
 const ROOMS_DESKTOP: Room[] = [
@@ -30,26 +32,26 @@ const ROOMS_DESKTOP: Room[] = [
   { frame: 96, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
 ];
 
-/** En móvil: cocina en 039 y dormitorio en 064. */
+/** En móvil: cocina 039, dormitorio 064, jacuzzi al final (076). */
 const ROOMS_MOBILE: Room[] = [
   { frame: 0 },
   { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
   { frame: 39, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
   { frame: 64, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
-  { frame: 90, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+  { frame: 76, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
 ];
 
 const GLIDE_MIN_MS = 700;
 const GLIDE_MAX_MS = 1500;
 
-const frameUrlsFor = (base: string) =>
-  Array.from({ length: TOTAL_FRAMES }, (_, i) => {
+const frameUrlsFor = (base: string, count: number) =>
+  Array.from({ length: count }, (_, i) => {
     const n = String(i).padStart(3, '0');
     return `${base}/frame_${n}.jpg`;
   });
 
-const DESKTOP_URLS = frameUrlsFor(DESKTOP_BASE);
-const MOBILE_URLS = frameUrlsFor(MOBILE_BASE);
+const DESKTOP_URLS = frameUrlsFor(DESKTOP_BASE, DESKTOP_FRAMES);
+const MOBILE_URLS = frameUrlsFor(MOBILE_BASE, MOBILE_FRAMES);
 
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -76,10 +78,13 @@ const AppleScrollHero = () => {
   const [moving, setMoving] = useState(false);
   const reduceMotion = useReducedMotion();
   const frameUrls = isCompact ? MOBILE_URLS : DESKTOP_URLS;
+  const totalFrames = frameUrls.length;
   const rooms = isCompact ? ROOMS_MOBILE : ROOMS_DESKTOP;
   const lastRoom = rooms.length - 1;
   const roomsRef = useRef(rooms);
+  const totalFramesRef = useRef(totalFrames);
   roomsRef.current = rooms;
+  totalFramesRef.current = totalFrames;
 
   useEffect(() => {
     const mq = window.matchMedia(MOBILE_MQ);
@@ -108,10 +113,11 @@ const AppleScrollHero = () => {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const target = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.round(frame)));
+    const total = totalFramesRef.current;
+    const target = Math.max(0, Math.min(total - 1, Math.round(frame)));
     let img = imagesRef.current[target];
     if (!img) {
-      for (let d = 1; d < TOTAL_FRAMES && !img; d += 1) {
+      for (let d = 1; d < total && !img; d += 1) {
         img = imagesRef.current[target - d] ?? imagesRef.current[target + d];
       }
     }
@@ -146,8 +152,9 @@ const AppleScrollHero = () => {
     setCurrent(0);
     setMoving(false);
 
+    const total = frameUrls.length;
     const loadNext = () => {
-      if (cancelled || next >= TOTAL_FRAMES) return;
+      if (cancelled || next >= total) return;
       const index = next++;
       const img = new Image();
       img.decoding = 'async';
@@ -161,7 +168,7 @@ const AppleScrollHero = () => {
           paint(0);
         }
         done += 1;
-        if (done % 8 === 0 || done === TOTAL_FRAMES) setLoadPct(done / TOTAL_FRAMES);
+        if (done % 8 === 0 || done === total) setLoadPct(done / total);
         loadNext();
       };
 
@@ -214,7 +221,7 @@ const AppleScrollHero = () => {
 
     const rangeReady = (a: number, b: number) => {
       const from = Math.max(0, Math.floor(Math.min(a, b)));
-      const to = Math.min(TOTAL_FRAMES - 1, Math.ceil(Math.max(a, b)));
+      const to = Math.min(totalFramesRef.current - 1, Math.ceil(Math.max(a, b)));
       for (let i = from; i <= to; i += 1) if (!settledRef.current[i]) return false;
       return true;
     };
