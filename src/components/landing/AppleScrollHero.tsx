@@ -26,19 +26,19 @@ type Room = { frame: number; title?: string; text?: string };
  */
 const ROOMS_DESKTOP: Room[] = [
   { frame: 0 },
-  { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
-  { frame: 50, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
-  { frame: 71, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
-  { frame: 96, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+  { frame: 25, title: 'Gestión integral', text: 'Nos encargamos de todo.' },
+  { frame: 50, title: 'Paga por lo que usas', text: 'Disfruta la casa solo cuando la necesitas.' },
+  { frame: 71, title: 'Comparte gastos', text: 'El coste se reparte entre copropietarios.' },
+  { frame: 96, title: 'Intercambia tu vivienda', text: 'Cambia de destino cuando te apetezca.' },
 ];
 
 /** En móvil: cocina 039, dormitorio 064, jacuzzi 090. */
 const ROOMS_MOBILE: Room[] = [
   { frame: 0 },
-  { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
-  { frame: 39, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
-  { frame: 64, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
-  { frame: 90, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+  { frame: 25, title: 'Gestión integral', text: 'Nos encargamos de todo.' },
+  { frame: 39, title: 'Paga por lo que usas', text: 'Disfruta la casa solo cuando la necesitas.' },
+  { frame: 64, title: 'Comparte gastos', text: 'El coste se reparte entre copropietarios.' },
+  { frame: 90, title: 'Intercambia tu vivienda', text: 'Cambia de destino cuando te apetezca.' },
 ];
 
 const GLIDE_MIN_MS = 700;
