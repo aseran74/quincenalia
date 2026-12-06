@@ -9,8 +9,11 @@ import { fadeUp, stagger } from '@/components/landing/motion';
 /*  Configuración                                                      */
 /* ------------------------------------------------------------------ */
 
-const ASSET_BASE = '/fotos-efecto/Foto-noche';
-/** Fotogramas en disco: frame_000.jpg … frame_099.jpg */
+/** Escritorio: 16:9. Móvil/tablet: 4:5. */
+const DESKTOP_BASE = '/fotos-efecto/Foto-noche/escritorio';
+const MOBILE_BASE = '/fotos-efecto/Foto-noche/movil';
+/** Hasta 1023px usamos la secuencia vertical (móvil + tablet). */
+const MOBILE_MQ = '(max-width: 1023px)';
 const TOTAL_FRAMES = 100;
 
 type Room = { frame: number; title?: string; text?: string };
@@ -19,22 +22,34 @@ type Room = { frame: number; title?: string; text?: string };
  * Una entrada por parada. `frame` es un índice de la secuencia (0 … TOTAL_FRAMES - 1).
  * La primera es la intro (sin caption). Ajusta frames y textos a tu recorrido real.
  */
-const ROOMS: Room[] = [
+const ROOMS_DESKTOP: Room[] = [
   { frame: 0 },
   { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
   { frame: 50, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
-  { frame: 75, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
-  { frame: 99, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+  { frame: 71, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
+  { frame: 96, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
 ];
-const LAST = ROOMS.length - 1;
+
+/** En móvil: cocina en 039 y dormitorio en 064. */
+const ROOMS_MOBILE: Room[] = [
+  { frame: 0 },
+  { frame: 25, title: 'El salón', text: 'Luz de luna y velas sobre el sofá frente al mar.' },
+  { frame: 39, title: 'La cocina', text: 'Comidas largas con la noche mediterránea de fondo.' },
+  { frame: 64, title: 'El dormitorio', text: 'Descanso con vistas al acantilado iluminado.' },
+  { frame: 90, title: 'El jacuzzi', text: 'El remate: baño bajo la luna llena.' },
+];
 
 const GLIDE_MIN_MS = 700;
 const GLIDE_MAX_MS = 1500;
 
-const FRAME_URLS = Array.from({ length: TOTAL_FRAMES }, (_, i) => {
-  const n = String(i).padStart(3, '0');
-  return `${ASSET_BASE}/frame_${n}.jpg`;
-});
+const frameUrlsFor = (base: string) =>
+  Array.from({ length: TOTAL_FRAMES }, (_, i) => {
+    const n = String(i).padStart(3, '0');
+    return `${base}/frame_${n}.jpg`;
+  });
+
+const DESKTOP_URLS = frameUrlsFor(DESKTOP_BASE);
+const MOBILE_URLS = frameUrlsFor(MOBILE_BASE);
 
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -52,11 +67,27 @@ const AppleScrollHero = () => {
   const shownRef = useRef(0);
   const goToRef = useRef<(index: number) => void>(() => {});
 
+  const [isCompact, setIsCompact] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia(MOBILE_MQ).matches : false
+  );
   const [ready, setReady] = useState(false);
   const [loadPct, setLoadPct] = useState(0);
   const [current, setCurrent] = useState(0);
   const [moving, setMoving] = useState(false);
   const reduceMotion = useReducedMotion();
+  const frameUrls = isCompact ? MOBILE_URLS : DESKTOP_URLS;
+  const rooms = isCompact ? ROOMS_MOBILE : ROOMS_DESKTOP;
+  const lastRoom = rooms.length - 1;
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_MQ);
+    const onChange = () => setIsCompact(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   /* ---------- Pintado: un fotograma entero, sin crossfade ---------- */
   const paint = useCallback((frame: number) => {
@@ -107,6 +138,14 @@ const AppleScrollHero = () => {
     let done = 0;
     const CONCURRENCY = 6;
 
+    imagesRef.current = [];
+    settledRef.current = [];
+    shownRef.current = 0;
+    setReady(false);
+    setLoadPct(0);
+    setCurrent(0);
+    setMoving(false);
+
     const loadNext = () => {
       if (cancelled || next >= TOTAL_FRAMES) return;
       const index = next++;
@@ -131,14 +170,14 @@ const AppleScrollHero = () => {
         (img.decode ? img.decode() : Promise.resolve()).catch(() => {}).then(() => finish(true));
       };
       img.onerror = () => finish(false);
-      img.src = FRAME_URLS[index];
+      img.src = frameUrls[index];
     };
 
     for (let i = 0; i < CONCURRENCY; i += 1) loadNext();
     return () => {
       cancelled = true;
     };
-  }, [paint]);
+  }, [paint, frameUrls]);
 
   /* ---------- Máquina de estados: un gesto = una parada ---------- */
   useEffect(() => {
@@ -182,9 +221,11 @@ const AppleScrollHero = () => {
 
     /** `snap` = además llevamos el scroll de la página hasta alinear la sección. */
     const goTo = async (i: number, snap = false) => {
-      if (animating || i < 0 || i > LAST) return;
+      const stops = roomsRef.current;
+      const last = stops.length - 1;
+      if (animating || i < 0 || i > last) return;
       const fromFrame = shownRef.current;
-      const toFrame = ROOMS[i].frame;
+      const toFrame = stops[i].frame;
       if (!rangeReady(fromFrame, toFrame)) return; // aún cargando ese tramo
 
       animating = true;
@@ -216,7 +257,8 @@ const AppleScrollHero = () => {
       const rect = section.getBoundingClientRect();
       if (Math.abs(rect.top) <= 2) {
         const next = index + dir;
-        return next >= 0 && next <= LAST; // en los extremos dejamos salir con scroll nativo
+        const last = roomsRef.current.length - 1;
+        return next >= 0 && next <= last; // en los extremos dejamos salir con scroll nativo
       }
       if (dir < 0 && rect.top < 0 && rect.bottom > 0) return true; // reentrando desde abajo
       if (dir > 0 && rect.top > 2 && rect.top < window.innerHeight) return true; // entrando desde arriba
@@ -225,8 +267,9 @@ const AppleScrollHero = () => {
 
     const handle = (dir: number) => {
       const rect = section.getBoundingClientRect();
+      const last = roomsRef.current.length - 1;
       if (Math.abs(rect.top) <= 2) void goTo(index + dir);
-      else if (dir < 0 && rect.top < 0 && rect.bottom > 0) void goTo(LAST, true);
+      else if (dir < 0 && rect.top < 0 && rect.bottom > 0) void goTo(last, true);
       else if (dir > 0 && rect.top > 2 && rect.top < window.innerHeight) void goTo(0, true);
     };
 
@@ -315,7 +358,7 @@ const AppleScrollHero = () => {
   }, [ready, reduceMotion, paint]);
 
   const introOn = reduceMotion || (current === 0 && !moving);
-  const caption = ROOMS[current];
+  const caption = rooms[Math.min(current, lastRoom)];
   const captionOn = !reduceMotion && current > 0 && !moving;
 
   return (
@@ -326,7 +369,7 @@ const AppleScrollHero = () => {
     >
       {!ready && (
         <img
-          src={FRAME_URLS[0]}
+          src={frameUrls[0]}
           alt=""
           className="absolute inset-0 h-full w-full object-cover"
         />
@@ -409,7 +452,7 @@ const AppleScrollHero = () => {
       {/* Indicador de paradas (también navegable) */}
       {!reduceMotion && (
         <div className="absolute right-1 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center sm:right-5">
-          {ROOMS.map((room, i) => (
+          {rooms.map((room, i) => (
             <button
               key={room.frame}
               type="button"
